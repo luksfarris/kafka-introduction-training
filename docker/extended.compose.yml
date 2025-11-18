@@ -1,0 +1,118 @@
+name: extended
+
+services:
+  ## Kafka stream, for running locally only
+  kafka_extended_node_1:
+    # Confluent 8.1 means Kafka 4.1, 8.0 is Kafka 4.0, 7.9 is Kafka 3.9, etc.
+    image: confluentinc/cp-kafka:8.1@sha256:9026dbbf280d41868b95ae3995e1fdf0f5db5964776fb9581b52a02e3776d727
+    container_name: kafka_extended_node_1
+    ports:
+      - 9092:9092
+      - 29092:29092
+    environment:
+      # reference: https://docs.confluent.io/platform/current/installation/docker/config-reference.html
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka_extended_node_1:9092,EXTERNAL://localhost:29092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka_extended_node_1:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+    networks:
+      - extended-kafka-network
+
+  kafka-connect:
+    image: confluentinc/cp-kafka-connect:8.1.0@sha256:6a4cbeb1c9d8422e627a3be771b73753603cf2df26ab5a1551628d536f07d74a
+    container_name: kafka-connect
+    ports:
+      - "8083:8083"
+    networks:
+      - extended-kafka-network
+    depends_on:
+      - kafka_extended_node_1
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: kafka_extended_node_1:9092
+      CONNECT_REST_ADVERTISED_HOST_NAME: kafka-connect
+      CONNECT_GROUP_ID: kafka-connect-group
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_CONFIG_STORAGE_TOPIC: kafka-connect-configs
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_TOPIC: kafka-connect-offsets
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_TOPIC: kafka-connect-status
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_INTERNAL_KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_INTERNAL_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_REST_PORT: 8083
+      CONNECT_PLUGIN_PATH: /usr/share/java,/etc/kafka-connect/jars
+      CONNECT_TOPIC_CREATION_ENABLE: "true"
+      CONNECT_PRODUCER_COMPRESSION_TYPE: none
+    volumes:
+      - ../connect:/etc/kafka-connect/jars
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2@sha256:8f2ff02d64b0a7a2b71b6b3b3148b85f66d00ec20ad40c30bdcd415d46d31818
+    container_name: kafka-ui
+    networks:
+      - extended-kafka-network
+    depends_on:
+      - kafka_extended_node_1
+      - kafka-connect
+    ports:
+      - "9094:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: "kafka-cluster-extended"
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: "kafka_extended_node_1:9092"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: "kafka-connect"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: "http://kafka-connect:8083"
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: "http://schema-registry:8081"
+
+  opensearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: opensearch
+    networks:
+      - extended-kafka-network
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:8.1.0@sha256:385c157f9cef42aa65e5c95050d85a439bcb0c897826aeabb3e10d36127ea223
+    container_name: schema-registry
+    ports:
+      - "8081:8081"
+    networks:
+      - extended-kafka-network
+    depends_on:
+      - kafka_extended_node_1
+    environment:
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka_extended_node_1:9092
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+
+  jupyter:
+    image: quay.io/jupyter/base-notebook:x86_64-python-3.13@sha256:2696c38269f400d51b9be613c7086806fa9615afbbad5a24449e3243b933a13c
+    container_name: jupyter
+    command: ["start-notebook.py", "--NotebookApp.token='kafka'"]
+    ports:
+      - "8888:8888"
+    networks:
+      - extended-kafka-network
+    volumes:
+      - ../python:/home/jovyan/work
+    environment:
+      JUPYTER_ENABLE_LAB: "yes"
+
+networks:
+  extended-kafka-network:
+    driver: bridge
